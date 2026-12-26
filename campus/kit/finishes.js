@@ -95,6 +95,12 @@ export function glass(color = 0x0a1211) {
 // A pane that throws back the light, so that nobody sees a room behind it however dark it
 // is. The runtime knows it by its colour, in which there is no red at all.
 export const mirrorGlass = (color = 0x0a1a28) => glass(color & 0xffff)
+// Glass with a coat of metal, as on towers: by day nothing but a mirror of this strength.
+// It has neither red nor blue. Its geometry has `userData.panes` and coordinates that count
+// the panes, whole numbers at the joints: the runtime draws the joints there, however far
+// away, and bulges every pane a little, as sealed ones are.
+export const silver = [0.25, 0.352, 0.485]
+export const silverGlass = () => glass(0x000a00)
 // Quads with this material get their picture from campus/kit/signs.js.
 export const printed = new THREE.MeshLambertMaterial({ name: 'sign', transparent: true, depthWrite: false })
 

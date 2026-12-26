@@ -4,11 +4,12 @@
 // turns between two frames.
 import * as THREE from 'three'
 import { at } from '../../address.js'
+import { sunDirection, sunlight } from '../../daylight.js'
 import { barriers, inside, nearest, points, walk } from '../../layout.js'
 import { bakeLight, captureSides, lightmap } from '../../lighting.js'
 import { dressFinish } from '../../materials.js'
 import { felled } from '../ground/terrain.js'
-import { glazing, surfaces } from '../kit/finishes.js'
+import { glazing, silver, surfaces } from '../kit/finishes.js'
 import { allowance, choose, weight } from './budget.js'
 import { floor, groundHeight, landing, level, openPlaza, passable, stands, yards } from './footing.js'
 import { findZones } from './find.js'
@@ -100,9 +101,82 @@ export async function createCampus({ renderer, scene, camera, scans, trees, ligh
       float dark = step(1e-5, diffuseColor.r) * (1. - smoothstep(.02, .06, dot(diffuseColor.rgb, vec3(.3, .6, .1))));
       diffuseColor.rgb += dark * vec3(.062, .056, .047) * exp(-.33 * depth) * (.35 + 1.1 * dice) * (1. + 1.2 * smoothstep(0., .5, ray.y));`)
   }
-  const pane = (maps, share, envMap) => {
-    const material = new THREE.MeshPhysicalMaterial({ name: 'glass', vertexColors: true, ...glazing, envMap, userData: { local: true } }), hide = veil(share, true)
-    bakeLight(material, maps, light, '-pane', shader => { rooms(shader); hide(shader) })
+  // `echoes`: the large boxes of the building itself, which the picture of the surroundings
+  // does not hold. A mirrored ray that meets one shows its wall, or the sky in its glass.
+  const boxes = 8
+  const echoing = echoes => {
+    const list = echoes?.boxes ?? [], vectors = (of, from) => ({ value: Array.from({ length: boxes }, (_, i) => new of(...(list[i] ? from(list[i]) : []))) }), paint = hex => new THREE.Color(hex).toArray(), base = echoes?.origin[2] ?? 0
+    if (list.length > boxes) console.warn(`echoes: ${list.length} boxes, only ${boxes} are drawn`)
+    return {
+      echoCount: { value: Math.min(boxes, list.length) }, echoFrame: { value: new THREE.Vector4(...(echoes ? [echoes.origin[0], echoes.origin[1], ...echoes.turn] : [])) },
+      echoLow: vectors(THREE.Vector3, ({ low: [x, h, y] }) => [x, base + h, y]), echoHigh: vectors(THREE.Vector3, ({ high: [x, h, y] }) => [x, base + h, y]),
+      echoSide: vectors(THREE.Vector4, ({ side }) => (side === undefined ? [0, 0, 0, 1] : [...paint(side), 0])), echoUnder: vectors(THREE.Vector3, ({ under }) => paint(under)),
+    }
+  }
+  const own = /* glsl */`
+    uniform int echoCount; uniform vec4 echoFrame; uniform vec3 echoLow[${boxes}], echoHigh[${boxes}], echoUnder[${boxes}]; uniform vec4 echoSide[${boxes}];
+    vec3 ownEcho(vec3 echo, vec3 viewDir, vec3 normal) {
+      vec3 ray = transformDirectionByInverseViewMatrix(reflect(-viewDir, normal), viewMatrix), side = vec3(0.);
+      vec2 at = vec2(paneAt.x, -paneAt.z) - echoFrame.xy, to = vec2(ray.x, -ray.z), a = vec2(echoFrame.z, -echoFrame.w), b = echoFrame.wz;
+      vec3 from = vec3(dot(at, a), paneAt.y, dot(at, b)), go = vec3(dot(to, a), ray.y, dot(to, b));
+      go += (1. - abs(sign(go))) * 1e-6;
+      float nearest = 1e6;
+      int met = -1;
+      for (int i = 0; i < echoCount; i++) {
+        vec3 t0 = (echoLow[i] - from) / go, t1 = (echoHigh[i] - from) / go, enter = min(t0, t1), leave = max(t0, t1);
+        float first = max(max(enter.x, enter.y), enter.z), last = min(min(leave.x, leave.y), leave.z);
+        if (first > .04 && first < last && first < nearest) { nearest = first; met = i; side = -sign(go) * step(vec3(first), enter); }
+      }
+      if (met < 0) return echo;
+      if (side.y < -.5) return echoUnder[met] * vec3(.17, .15, .14);
+      vec3 away = vec3(side.x * a.x + side.z * b.x, side.y, -(side.x * a.y + side.z * b.y));
+      if (echoSide[met].w > .5) return vec3(${silver.join()}) * getIBLRadiance(normalize((viewMatrix * vec4(-ray, 0.)).xyz), normalize((viewMatrix * vec4(away, 0.)).xyz), .02);
+      vec3 sky = mix(vec3(.13, .165, .21), vec3(.37, .41, .45), max(0., -away.x));
+      return echoSide[met].rgb * (sky + vec3(${sunlight.toArray().map(v => v.toFixed(3)).join()}) * max(0., dot(away, vec3(${sunDirection.toArray().map(v => v.toFixed(4)).join()}))));
+    }`
+  // Coated glass (kit.silverGlass) shows no room but mirrors like metal. Its joints are as
+  // wide as they are, or as faint as their share of a pixel; every pane is a shallow cushion.
+  const coated = (shader, echoes) => {
+    Object.assign(shader.uniforms, echoes)
+    shader.vertexShader = `varying vec2 paneUv;\n${shader.vertexShader}`.replace('#include <begin_vertex>', '#include <begin_vertex>\n paneUv = uv;')
+    shader.fragmentShader = `varying vec2 paneUv;\n${shader.fragmentShader}`.replace('#include <color_fragment>', /* glsl */`
+      #include <color_fragment>
+      float coat = step(diffuseColor.r + diffuseColor.b, 1e-5) * step(1e-5, diffuseColor.g), joint = 0.;
+      vec3 bulge = vec3(0.);
+      vec3 stepX = dFdx(paneAt), stepY = dFdy(paneAt), upright = normalize(paneOut);
+      vec2 uvX = dFdx(paneUv), uvY = dFdy(paneUv);
+      if (coat > .5) {
+        vec3 a = cross(stepY, upright), b = cross(upright, stepX);
+        float area = dot(stepX, a);
+        area = abs(area) < 1e-12 ? 1e-12 : area;
+        vec3 alongU = (a * uvX.x + b * uvY.x) / area, alongV = (a * uvX.y + b * uvY.y) / area;
+        vec2 dense = vec2(length(alongU), length(alongV)), pixel = max(vec2(length(vec2(uvX.x, uvY.x)), length(vec2(uvX.y, uvY.y))), 1e-5);
+        vec2 half_ = .032 * dense, off = abs(paneUv - floor(paneUv + .5));
+        vec2 line = clamp((min(off + .5 * pixel, half_) - max(off - .5 * pixel, -half_)) / pixel, 0., 1.);
+        line = mix(line, min(vec2(1.), 2. * half_), smoothstep(.35, .8, pixel));
+        joint = 1. - (1. - line.x) * (1. - line.y);
+        vec2 which = floor(paneUv), place = 2. * fract(paneUv) - 1.;
+        vec3 dice = fract(sin(vec3(dot(which, vec2(12.9898, 78.233)), dot(which, vec2(39.346, 11.135)), dot(which, vec2(73.156, 52.235)))) * 43758.5453);
+        vec2 slope = mix(.005, .014, dice.x) * place * (1.5 - .8 * place * place) + .0035 * (dice.yz - .5);
+        slope *= 1. - smoothstep(.12, .45, max(pixel.x, pixel.y));
+        bulge = alongU / max(dense.x, 1e-6) * slope.x + alongV / max(dense.y, 1e-6) * slope.y;
+        diffuseColor.rgb = mix(vec3(${silver.join()}) * (.95 + .1 * dice.y), vec3(.022, .018, .017), joint);
+      }`)
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n metalnessFactor = mix(metalnessFactor, 1. - joint, coat);')
+      // The sky round the low sun is many times brighter than the rest; film would keep some
+      // drawing in its image, and so does this.
+      .replace('radiance += getIBLRadiance(geometryViewDir, geometryNormal, material.roughness) * occlusion;', `vec3 echo = getIBLRadiance(geometryViewDir, geometryNormal, material.roughness);
+          if (coat > .5) echo = ownEcho(echo, geometryViewDir, geometryNormal);
+          float glare = dot(echo, vec3(.3, .6, .1));
+          radiance += echo * occlusion / (1. + coat * max(0., glare - .3) * 1.5);
+          reflectedLight.directSpecular *= mix(1., .15 * (1. - joint), coat);
+          reflectedLight.directDiffuse *= 1. - coat;`)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n normal = normalize(normal + (viewMatrix * vec4(bulge, 0.)).xyz);')
+      .replace('void main() {', `${own}\nvoid main() {`)
+  }
+  const pane = (maps, share, envMap, echoes) => {
+    const material = new THREE.MeshPhysicalMaterial({ name: 'glass', vertexColors: true, ...glazing, envMap, userData: { local: true } }), hide = veil(share, true), around = echoing(echoes)
+    bakeLight(material, maps, light, '-pane', shader => { rooms(shader); coated(shader, around); hide(shader) })
     return material
   }
   const dress = (name, maps, share) => {
@@ -222,16 +296,19 @@ export async function createCampus({ renderer, scene, camera, scans, trees, ligh
   async function mirror(zone, pieces) {
     const { spots } = zone
     for (const { facade } of pieces.toSorted((a, b) => (b.facade?.area ?? 0) - (a.facade?.area ?? 0))) {
-      if (!facade || spots.length === 4 || facade.area < 6 || spots.some(s => Math.hypot(s.x - facade.x, s.z - facade.z) < (s.nx * facade.nx + s.nz * facade.nz > 0.3 ? 35 : 8))) continue
+      const lofty = Boolean(facade?.lofty), alike = spots.filter(s => s.lofty === lofty)
+      if (!facade || alike.length === 4 || facade.area < 6 || alike.some(s => Math.hypot(s.x - facade.x, s.z - facade.z) < (s.nx * facade.nx + s.nz * facade.nz > 0.3 ? 35 : 8))) continue
+      // Up there nothing is near, so one place serves a whole side and half the size does.
+      if (lofty) { const away = facade.front + 3; spots.push({ x: facade.x + away * facade.nx, y: facade.y, z: facade.z + away * facade.nz, nx: facade.nx, nz: facade.nz, lofty }); continue }
       for (const away of [8, 5, 3, 1.5]) {
         const x = facade.x + away * facade.nx, z = facade.z + away * facade.nz, h = floor.height(x, -z)
         if (h !== h && away > 1.5) continue
-        spots.push({ x, y: clamp(facade.y, (h === h ? h : facade.y) + 1.8, (h === h ? h : facade.y) + 9), z, nx: facade.nx, nz: facade.nz })
+        spots.push({ x, y: clamp(facade.y, (h === h ? h : facade.y) + 1.8, (h === h ? h : facade.y) + 9), z, nx: facade.nx, nz: facade.nz, lofty })
         break
       }
     }
     for (const spot of spots) {
-      const sides = captureSides(renderer, scene, trees, new THREE.Vector3(spot.x, spot.y, spot.z), 512, 1200)
+      const sides = captureSides(renderer, scene, trees, new THREE.Vector3(spot.x, spot.y, spot.z), spot.lofty ? 256 : 512, 1200)
       for (let step = {}; !step.done;) step = await turn(() => {
         const shown = without.map(object => object.visible)
         for (const object of without) object.visible = false
@@ -258,10 +335,10 @@ export async function createCampus({ renderer, scene, camera, scans, trees, ligh
     const signs = pieces.find(p => p.name === 'sign'), sheet = signs && zone.info?.signs?.length ? await drawSigns(zone.info.signs, signs).then(sheet => hang(sheet, poster, zone.pictures)).catch(failed(zone.id, '표지')) : null
     const materialOf = ({ name, facade, sphere: [x, , z] }) => {
       // The nearest spot, but rather one some way off whose glass looks the same way.
-      const gap = s => Math.hypot(s.x - x, s.z - z) + 45 * (1 - (facade ? s.nx * facade.nx + s.nz * facade.nz : 1))
+      const gap = s => Math.hypot(s.x - x, s.z - z) + 45 * (1 - (facade ? s.nx * facade.nx + s.nz * facade.nz : 1)) + (s.lofty === Boolean(facade?.lofty) ? 0 : 60)
       const spot = name === 'glass' ? spots.toSorted((a, b) => gap(a) - gap(b))[0] : null, key = spot ? `glass ${spots.indexOf(spot)}` : name
       if (!materials.has(key)) {
-        const material = name === 'glass' ? pane(light, share, spot?.target.texture) : name === 'sign' ? printed(sheet, light, share) : dress(name, light, share)
+        const material = name === 'glass' ? pane(light, share, spot?.target.texture, zone.info?.echoes) : name === 'sign' ? printed(sheet, light, share) : dress(name, light, share)
         material.defines ??= {}
         materials.set(key, material)
       }
