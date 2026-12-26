@@ -1,0 +1,36 @@
+# 사이트를 만들어 GitHub Pages에 올린다. 손으로만 시작한다: Actions → 사이트 올리기 → Run workflow
+# 먼저 Settings → Pages → Source를 GitHub Actions로 바꾼다.
+name: 사이트 올리기
+on: workflow_dispatch
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/configure-pages@v5
+        id: pages
+      - run: npm ci
+      - run: npm run build
+        env:
+          VITE_SITE: ${{ steps.pages.outputs.base_url }}/
+      # 라이브러리의 사용 조건이 빠진 사이트는 올리지 않는다
+      - run: test -s dist/licenses.txt && test -s dist/sources.txt
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist
+      - uses: actions/deploy-pages@v4
+        id: deploy
