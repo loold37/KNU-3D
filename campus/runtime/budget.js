@@ -3,8 +3,8 @@
 // Bytes of lightmaps that may lie on the graphics card. `memory` is what the
 // device says it has, in GB; browsers tell no more than 8 or nothing at all.
 export const allowance = (memory = 8) => 700e6 * Math.max(0.25, Math.min(1, memory / 8))
-// Three maps of four bytes per texel. Without word of the size, that of a final bake.
-export const weight = atlas => (atlas ? 12 * atlas[0] * atlas[1] : 2e8)
+// Three maps of four bytes per texel, two of them `soft` ones at half the size. Without word of the size, that of a final bake.
+export const weight = (atlas, soft = false) => (atlas ? 12 * atlas[0] * atlas[1] : 2e8) * (soft ? 0.5 : 1)
 
 // zones: [{ gap, bytes, state: 'far'|'loading'|'ready', wanted, shown, barred }],
 // `shown` while anything of the near model can be seen, `barred` if it must not

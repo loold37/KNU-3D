@@ -40,7 +40,9 @@ export async function openZones({ base, zones }) {
   }) }
 }
 
-export async function createCampus({ renderer, scene, camera, scans, trees, light, opened, water, reach = 150, budget = allowance(navigator.deviceMemory), without = [] }) {
+export async function createCampus({ renderer, scene, camera, scans, trees, light, opened, water, reach = 150, budget = allowance(navigator.deviceMemory), without = [], soft = false, share: part = 1 }) {
+  const whole = budget
+  budget *= part
   const { zones, ask, failed } = await opened, group = new THREE.Group(), flicker = { value: 0 }, pmrem = new THREE.PMREMGenerator(renderer)
   scene.add(group)
 
@@ -233,7 +235,7 @@ export async function createCampus({ renderer, scene, camera, scans, trees, ligh
   await Promise.all(zones.map(async zone => {
     const [info, far, ground, walls, woods, houses] = await zone.files
     delete zone.files
-    Object.assign(zone, { info, woods, bytes: weight(info?.atlas) })
+    Object.assign(zone, { info, woods, bytes: weight(info?.atlas, soft) })
     if (ground?.nx) floor.add(zone.id, ground)
     if (walls) {
       barriers(walls)
@@ -288,7 +290,7 @@ export async function createCampus({ renderer, scene, camera, scans, trees, ligh
     })
     return texture
   }
-  const picture = async (zone, name) => hang(await ask({ task: 'picture', url: zone.url(zone.info?.maps?.[name] ?? `${name}.png`) }), lightmap, zone.pictures)
+  const picture = async (zone, name) => hang(await ask({ task: 'picture', url: zone.url(zone.info?.maps?.[name] ?? `${name}.png`), half: zone.soft && name !== 'direct' }), lightmap, zone.pictures)
   const poster = texture => Object.assign(texture, { colorSpace: THREE.SRGBColorSpace, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, anisotropy: 8 })
 
   // One look around from in front of the largest fronts of glass, and from the other side of a
@@ -327,7 +329,7 @@ export async function createCampus({ renderer, scene, camera, scans, trees, ligh
   // away again, also when something else is missing.
   async function approach(zone) {
     const near = new THREE.Group(), materials = new Map(), spots = []
-    Object.assign(zone, { state: 'loading', near, materials, spots, pictures: [], meshes: [] })
+    Object.assign(zone, { state: 'loading', soft, near, materials, spots, pictures: [], meshes: [] })
     const files = await Promise.allSettled([ask({ task: 'near', url: zone.url('near.bin'), sizes: Object.fromEntries(Object.entries(surfaces).map(([name, [size]]) => [name, size])) }), ...maps.map(name => picture(zone, name))])
     for (const { reason } of files) if (reason) throw reason
     const [pieces, ...pictures] = files.map(file => file.value), light = Object.fromEntries(maps.map((name, i) => [name, pictures[i]])), { share } = zone
@@ -401,6 +403,14 @@ export async function createCampus({ renderer, scene, camera, scans, trees, ligh
     get settled() { return settled },
     get budget() { return budget },
     set budget(bytes) { budget = bytes },
+    // Light without hard edges at half its resolution or not, and the share of the
+    // memory to use. What is there already comes anew.
+    ease(half, part) {
+      soft = half
+      budget = whole * part
+      for (const zone of zones) zone.bytes = weight(zone.info?.atlas, soft)
+      settled = false
+    },
     // After a jump nothing is settled before the next frame has looked around.
     jump() { settled = false },
     walk: (position, delta) => walk(position, delta, passable),
@@ -434,6 +444,11 @@ export async function createCampus({ renderer, scene, camera, scans, trees, ligh
       const x = view.position.x, y = -view.position.z, now = performance.now()
       flicker.value = (flicker.value + 1) % 64
       for (const zone of zones) {
+        if (zone.state === 'ready' && zone.soft !== soft) {
+          zone.share.value = 0
+          show(zone)
+          leave(zone)
+        }
         zone.gap = away(zone, x, y)
         zone.shown = zone.share.value > 0
         zone.barred = zone.background || zone.rest > now

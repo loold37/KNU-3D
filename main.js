@@ -4,6 +4,7 @@ import { PointerLockControls } from 'three/addons/controls/PointerLockControls.j
 import { zones as index } from './around.js'
 import { photos, start } from './cameras.js'
 import { groundHeight } from './ground.js'
+import { createPace, levels, pick } from './level.js'
 import { blocked, cafe, cafeFront, curb, inside, pond, walk } from './layout.js'
 import { createModel, glass, trim, underfoot } from './model.js'
 import { createWater } from './water.js'
@@ -11,7 +12,7 @@ import { createJets, createSculpture } from './fountain.js'
 import { sunDirection } from './daylight.js'
 import { captureAround, setupLighting } from './lighting.js'
 import { loadMaterials } from './materials.js'
-import { createMotion, motions } from './motion.js'
+import { createJump, createMotion, motions, speeds } from './motion.js'
 import { createFlurry, loadPetals } from './petals.js'
 import { createPost, effects } from './post.js'
 import { setHaze } from './sky.js'
@@ -36,6 +37,14 @@ document.body.classList.toggle('campus', Boolean(index))
 // Multisampling is replaced by the temporal resolve in post.js.
 const renderer = new THREE.WebGLRenderer({ antialias: false, depth: false, powerPreference: 'high-performance' })
 document.body.append(renderer.domElement)
+// How much of the machine to use. The plaza on its own always gets all there is.
+const grade = document.querySelector('#level'), pace = createPace(), asked = new URLSearchParams(location.search).get('quality')
+for (const [id, { name }] of Object.entries(levels)) grade.append(new Option(name, id))
+grade.value = pick({ asked: asked ?? (index ? null : 'high'), kept: recall(), touch: matchMedia('(pointer: coarse)').matches, memory: navigator.deviceMemory, card: cardOf(renderer.getContext()) })
+let level = levels[grade.value]
+// A browser that keeps nothing for this page still shows it.
+function recall() { try { return localStorage.getItem('level') } catch { return null } }
+function cardOf(gl) { const info = gl.getExtension('WEBGL_debug_renderer_info'); return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)) }
 const scene = new THREE.Scene()
 scene.fog = new THREE.FogExp2(0x000000, 0.002)
 if (index) setHaze(scene.fog)
@@ -57,7 +66,7 @@ const jets = createJets(time, sunDirection)
 scene.add(bed)
 // What glass and polished metal mirror leaves out all that moves.
 const moving = []
-const campus = opened ? await outdoors.createCampus({ renderer, scene, camera: view, scans, trees, light, opened, water: { time, field }, without: moving }) : null
+const campus = opened ? await outdoors.createCampus({ renderer, scene, camera: view, scans, trees, light, opened, water: { time, field }, without: moving, soft: level.soft, share: level.memory }) : null
 const ground = campus?.groundHeight ?? groundHeight
 loading.reach(0.78)
 
@@ -69,6 +78,9 @@ scene.add(...moving)
 // Layer 1 holds the trees as the walker sees them, layer 2 those in the mirror.
 // No mirror as low as the pond can show its own bed or the paving around it.
 surface.getReflectionCamera(view).layers.mask = 0b101
+// A mirror image that is one frame old still lies in its place on the water.
+const reflect = surface.onBeforeRender, mirrored = { due: true, shown: false, age: 0, position: new THREE.Vector3(), quaternion: new THREE.Quaternion() }
+surface.onBeforeRender = (...all) => { if (mirrored.due) reflect.apply(surface, all) }
 view.layers.enable(1)
 for (const mesh of [bed, ...model.children.filter(m => m.material.name === 'pavers')]) mesh.layers.set(1)
 trees.castShadows(() => {
@@ -77,6 +89,7 @@ trees.castShadows(() => {
 })
 const post = createPost(renderer, scene, index ? { widest: 5 } : {})
 const motion = createMotion(haste => sound.step(tread(player.x, player.y), haste))
+const leap = createJump(() => sound.step(tread(player.x, player.y), 1))
 const select = document.querySelector('#photo')
 const frame = document.querySelector('#frame')
 const hint = document.querySelector('#hint')
@@ -126,7 +139,7 @@ function resize() {
   renderer.setPixelRatio(density())
   renderer.setSize(innerWidth, innerHeight)
   post.resize(renderer.domElement.width, renderer.domElement.height)
-  const scale = Math.min(1, 1920 / innerWidth, 1080 / innerHeight) * (jets.visible ? 0.5 : 1)
+  const scale = Math.min(1, 1920 / innerWidth, 1080 / innerHeight) * (jets.visible ? 0.5 : 1) * level.mirror
   surface.getRenderTarget().setSize(Math.ceil(innerWidth * scale), Math.ceil(innerHeight * scale))
   camera.aspect = innerWidth / innerHeight
   const photo = places[select.value]
@@ -156,12 +169,13 @@ function updateHint() {
     hint.textContent = !aloft(place) ? `${place.zone ? place.name : '사진 구도'} · ${how} 이곳에서 걷기` : `항공 시점 · ${how} ${place.zone ? '땅에 내려서기' : '남쪽 시작점 복귀'}`
   } else if (loading.fingers) hint.textContent = '왼쪽 아래를 끌어 걷기　 다른 곳을 끌어 둘러보기'
   else {
-    hint.textContent = `WASD 이동　 Shift 달리기　 ${controls.isLocked ? 'Esc 마우스 해제' : '클릭 후 마우스로 보기'}${campus ? '　 N 지도' : ''}　 H 화면 정보 숨기기`
+    hint.textContent = `WASD 이동　 Shift 달리기　 Space 점프　 ${controls.isLocked ? 'Esc 마우스 해제' : '클릭 후 마우스로 보기'}${campus ? '　 N 지도' : ''}　 H 화면 정보 숨기기`
   }
 }
 function setView(place) {
   player.set(place.x, place.y)
   velocity.set(0, 0)
+  leap.stop()
   footing = ground(place.x, place.y)
   camera.position.set(place.x, place.height, -place.y)
   camera.rotation.set(rad(place.pitch), -rad(place.bearing), rad(place.roll ?? 0), 'YXZ')
@@ -195,6 +209,13 @@ renderer.domElement.onclick = ({ pointerType }) => {
   if (pointerType !== 'touch') controls.lock()
 }
 const touch = createTouch(renderer.domElement, camera, resumeWalk)
+const jump = () => {
+  resumeWalk()
+  leap.start()
+}
+const hop = document.querySelector('#jump')
+hop.hidden = !loading.fingers
+hop.onpointerdown = jump
 if (loading.fingers) document.querySelector('body > details').open = false
 // Switches of the menu, each with a key of its own.
 const switches = { KeyP: document.querySelector('#pump'), KeyG: document.querySelector('#bounce'), KeyM: document.querySelector('#sound'), ...campus && { KeyN: document.querySelector('#plan') } }
@@ -218,6 +239,11 @@ window.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return
   if (!e.repeat) switches[e.code]?.click()
   if (e.code === 'KeyH' && !e.repeat) document.body.classList.toggle('bare')
+  // On a switch or a button of the menu the space bar works that one.
+  if (e.code === 'Space' && !e.target.closest?.('input, button, select, summary')) {
+    e.preventDefault()
+    jump()
+  }
   keys.add(e.code)
 })
 window.addEventListener('keyup', e => keys.delete(e.code))
@@ -254,10 +280,9 @@ master.onchange = () => {
 // Trade internal resolution for a steady frame rate. The temporal resolve
 // rebuilds the full image, so a lower scale costs detail only in motion.
 const quality = document.querySelector('#quality')
-const steps = [1, 0.85, 0.75, 0.66, 0.58, 0.5]
-let step = 3, slow = 0, calm = 0, patience = 240
+let step = level.first, slow = 0, calm = 0, patience = 240
 function setQuality() {
-  post.setScale(quality.value === 'auto' ? steps[step] : Number(quality.value))
+  post.setScale(quality.value === 'auto' ? level.steps[step] : Number(quality.value))
 }
 quality.onchange = () => {
   quality.blur()
@@ -267,16 +292,28 @@ function adapt(milliseconds) {
   if (quality.value !== 'auto' || document.hidden || milliseconds > 200) return
   // A display skips whole frames, so a late one now and then among many that are
   // in time already means that the picture costs too much.
-  const late = milliseconds > 17.8
+  const late = milliseconds > (pace.every > 1 ? 1.07 * pace.every * pace.period : 17.8)
   slow = late ? slow + 1 : Math.max(0, slow - 0.06)
   calm = late ? Math.max(0, calm - 40) : calm + 1
-  if (slow > 24 && step < steps.length - 1) {
+  if (slow > 24 && step < level.steps.length - 1) {
     // Having been too optimistic, wait longer before trying again.
     patience = Math.min(3600, patience * 2)
     step++
   } else if (calm > patience && step > 0) step--
   else return
   slow = calm = 0
+  setQuality()
+}
+grade.onchange = () => {
+  grade.blur()
+  level = levels[grade.value]
+  try { localStorage.setItem('level', grade.value) } catch {}
+  step = level.first
+  slow = calm = 0
+  patience = 240
+  mirrored.shown = false
+  campus?.ease(level.soft, level.memory)
+  resize()
   setQuality()
 }
 setQuality()
@@ -288,12 +325,19 @@ if (campus) {
 }
 loading.finish()
 
+const stance = new THREE.Quaternion()
+let stirred = 0, resting = false
 let previous = performance.now(), fpsStart = previous, frames = 0, fps = 0
 renderer.setAnimationLoop(now => {
+  if (keys.size || leap.busy || touch.ahead || touch.right || !stance.equals(camera.quaternion) || velocity.lengthSq() > 1e-4) stirred = now
+  stance.copy(camera.quaternion)
+  const still = now - stirred > 1000 && level.idle < level.fps
+  if (!pace.due(now, still ? level.idle : level.fps)) return
   const dt = THREE.MathUtils.clamp((now - previous) / 1000, 0, 0.1)
   // On another display the same window may have other pixels.
   if (ratio !== devicePixelRatio) resize()
-  adapt(now - previous)
+  if (!still && !resting) adapt(now - previous)
+  resting = still
   previous = now
   time.value += dt
   const forward = keys.has('KeyW') - keys.has('KeyS') + touch.ahead
@@ -302,7 +346,7 @@ renderer.setAnimationLoop(now => {
   wish.set(0, 0)
   if (forward || right) {
     resumeWalk()
-    const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 3 : 1.4
+    const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? speeds.run : speeds.walk
     const yaw = camera.rotation.y
     wish.set(right * Math.cos(yaw) - forward * Math.sin(yaw), forward * Math.cos(yaw) + right * Math.sin(yaw)).setLength(speed * Math.min(1, Math.hypot(forward, right)))
   }
@@ -314,6 +358,8 @@ renderer.setAnimationLoop(now => {
     footing += (ground(player.x, player.y) - footing) * (1 - Math.exp(-dt / 0.07))
     p.set(player.x, start.height + footing, -player.y)
   }
+  const airborne = leap.airborne
+  if (leap.busy) p.y = start.height + footing + leap.update(dt, motion.enabled.steps)
   frames++
   if (now - fpsStart >= 500) {
     fps = Math.round(frames * 1000 / (now - fpsStart))
@@ -328,14 +374,22 @@ renderer.setAnimationLoop(now => {
   view.projectionMatrix.copy(camera.projectionMatrix)
   view.position.copy(camera.position)
   view.quaternion.copy(camera.quaternion)
-  motion.update(view, player.distanceTo(before), dt)
+  motion.update(view, airborne ? 0 : player.distanceTo(before), dt)
   view.updateMatrixWorld()
   if (campus) {
     campus.update(view, dt)
     whereabouts.textContent = inside(curb, p.x, -p.z) ? '일청담' : campus.zoneAt(p.x, -p.z)?.name ?? ''
     plan?.update(p.x, -p.z, bearing)
   }
-  trees.update(view, post.size.input.y, aim(view))
+  const pane = aim(view)
+  mirrored.due = Boolean(pane) && (!mirrored.shown || ++mirrored.age >= level.every || mirrored.quaternion.angleTo(view.quaternion) > 0.01 || mirrored.position.distanceTo(view.position) > 0.1)
+  mirrored.shown = Boolean(pane)
+  if (mirrored.due) {
+    mirrored.age = 0
+    mirrored.position.copy(view.position)
+    mirrored.quaternion.copy(view.quaternion)
+  }
+  trees.update(view, post.size.input.y, mirrored.due ? pane : null, level)
   sound.update(view, jets.visible, time.value, dt)
   post.render(view, dt)
   const { input, output } = post.size

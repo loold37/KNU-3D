@@ -15,9 +15,15 @@ const tasks = {
   },
   // A lightmap in strips: the page can hand one of them to the graphics card per
   // frame. Its numbers are no colours, so nothing may convert them.
-  async picture({ url }) {
+  async picture({ url, half }) {
     const plain = { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }
-    const whole = await createImageBitmap(await load(url, response => response.blob()), plain), { width, height } = whole, strips = []
+    let whole = await createImageBitmap(await load(url, response => response.blob()), plain)
+    if (half) {
+      const full = whole
+      whole = await createImageBitmap(full, { ...plain, resizeWidth: full.width >> 1, resizeHeight: full.height >> 1, resizeQuality: 'medium' })
+      full.close()
+    }
+    const { width, height } = whole, strips = []
     for (let y = 0; y < height; y += rows) strips.push(await createImageBitmap(whole, 0, y, width, Math.min(rows, height - y), plain))
     whole.close()
     return { width, height, rows, strips }

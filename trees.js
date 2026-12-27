@@ -637,6 +637,8 @@ function footings(trees, level) {
 // Ways to draw the wood, and the distance up to which each of them serves.
 const levels = [['fine', 'fineIndices', 2.5], ['fine', 'fineThick', 6], ['fine', 'fineBold', 12], ['coarse', 'coarseIndices', 26], ['coarse', 'coarseThick', 55], ['coarse', 'trunk', Infinity]]
 const square = 40
+// Plants no higher than the walker, and the part of a chunk that far plants make do with.
+const low = /^(shrub|hedge|ivy)/, few = 1 / 4
 
 // `height`: given when the campus surrounds the plaza. It answers the level of
 // the ground at (x, y), or NaN where that is not known (yet). The random woods
@@ -717,8 +719,8 @@ export async function createTrees(time, blocked, { height, felled = () => false 
       box.makeEmpty()
       for (const { center, reach } of trees) for (const s of [-reach, reach]) box.expandByPoint(corner.copy(center).addScalar(s))
       const center = box.getCenter(new THREE.Vector3()), distant = trees.filter(t => t.name !== 'tuft0')
-      const [crowns, haze] = [false, true].map(sheer => {
-        const list = distant.filter(({ kind }) => kind.sheer === sheer), rows = new Float32Array(16 * list.length)
+      const [crowns, bushes, haze] = [t => !t.kind.sheer && !low.test(t.name), t => !t.kind.sheer && low.test(t.name), t => t.kind.sheer].map(fits => {
+        const list = distant.filter(fits), rows = new Float32Array(16 * list.length)
         list.forEach(({ kind, row }, i) => {
           rows.set(row, 16 * i)
           rows[16 * i + 6] = Math.sqrt((kind.far || kind.near) / chunk)
@@ -726,12 +728,14 @@ export async function createTrees(time, blocked, { height, felled = () => false 
         })
         return rows
       })
+      // A quarter of the cards, each twice as wide, covers as much.
+      const [thinCrowns, thinBushes] = [crowns, bushes].map(rows => rows.map((value, i) => (i % 16 === 6 ? value / Math.sqrt(few) : value)))
       const stems = [...Map.groupBy(distant, t => t.name)].filter(([name]) => kinds[name].trunk).map(([name, list]) => {
         const rows = new Float32Array(16 * list.length)
         list.forEach(({ row }, i) => rows.set(row, 16 * i))
         return [name, rows]
       })
-      return { trees, center, radius: Math.max(...trees.map(t => t.center.distanceTo(center) + t.reach)), kinds: [...new Set(trees.map(t => t.kind))], crowns, haze, stems, order: 0 }
+      return { trees, center, radius: Math.max(...trees.map(t => t.center.distanceTo(center) + t.reach)), kinds: [...new Set(trees.map(t => t.kind))], crowns, bushes, thinCrowns, thinBushes, haze, stems, order: 0 }
     })
   }
 
@@ -823,6 +827,8 @@ export async function createTrees(time, blocked, { height, felled = () => false 
   function stand(layer) {
     const group = new THREE.Group()
     const crowns = new Pile(quads, {}, leafy, 0.5, layer, room), haze = new Pile(quads, {}, lacy, 1.5, layer, 1), veil = new Pile(quads, {}, deep, 1.6, layer, 1)
+    const thin = new Pile(quads, {}, leafy, 0.5, layer, 1)
+    thin.geometry.setDrawRange(0, 6 * chunk * few)
     const stems = Object.fromEntries(Object.keys(kinds).map(name => [name, levels.map(([mesh, count]) => {
       const { index, ...attributes } = shapes[name][mesh], [thick, faint] = woody[name], pile = new Pile(index, attributes, thick, faint ? 1.4 : 0, layer, census[name]?.length ?? 1)
       pile.geometry.setDrawRange(0, kinds[name][count])
@@ -833,9 +839,10 @@ export async function createTrees(time, blocked, { height, felled = () => false 
         mesh.layers.set(layer)
         pile.mesh.add(mesh)
       }
+      pile.mesh.name = `${name} ${count}`
       return pile
     })]))
-    const piles = [crowns, haze, veil, ...Object.values(stems).flat()], visible = [], distant = []
+    const piles = [crowns, thin, haze, veil, ...Object.values(stems).flat()], visible = [], distant = []
     group.add(...piles.map(pile => pile.mesh))
     const row = new Float32Array(16), sphere = new THREE.Sphere()
     // `near` is the distance up to which a crown is drawn in full; at twice
@@ -850,8 +857,9 @@ export async function createTrees(time, blocked, { height, felled = () => false 
         pile.push(row)
       }
     }
+    // `trees`, `bushes`: from where on those far away get by with fewer cards.
     // `shore`: in a mirror, how far from the eye the water begins.
-    group.fill = (eye, frustum, zoom, near, { mirror = false, shore = 0, among = cells } = {}) => {
+    group.fill = (eye, frustum, zoom, near, { mirror = false, shore = 0, among = cells, trees = Infinity, bushes = Infinity } = {}) => {
       for (const pile of piles) pile.count = 0
       visible.length = distant.length = 0
       // From here on a plant looks the same however far away it is.
@@ -902,11 +910,16 @@ export async function createTrees(time, blocked, { height, felled = () => false 
       distant.sort(byOrder)
       for (const cell of [...distant].reverse()) {
         haze.push(cell.haze)
-        for (const [name, rows] of cell.stems) stems[name][levels.length - 1].push(rows)
+        for (const [name, rows] of cell.stems) if (cell.order < bushes || !low.test(name)) stems[name][levels.length - 1].push(rows)
       }
       for (const tree of visible) if (!tree.kind.sheer) draw(tree)
       for (const tree of visible.reverse()) if (tree.kind.sheer) draw(tree)
-      for (const cell of distant) crowns.push(cell.crowns)
+      for (const cell of distant) {
+        if (cell.order < trees) crowns.push(cell.crowns)
+        else thin.push(cell.thinCrowns)
+        if (cell.order < bushes) crowns.push(cell.bushes)
+        else thin.push(cell.thinBushes)
+      }
       for (const pile of piles) pile.close()
     }
     return group
@@ -1013,7 +1026,8 @@ export async function createTrees(time, blocked, { height, felled = () => false 
     },
     // `lines`: rows of pixels in the rendered picture; `pane`: the part of it
     // that shows the pond, if any.
-    update(camera, lines, pane) {
+    // `crowns`, `mirrored`: up to where crowns are drawn in full, here and in the pond.
+    update(camera, lines, pane, { crowns = 8, mirrored: far = 4.2, trees, bushes } = {}) {
       uniforms.lines.value = lines
       uniforms.frame.value = (uniforms.frame.value + 1) % 64
       uniforms.wind.value = gust(time.value)
@@ -1022,11 +1036,11 @@ export async function createTrees(time, blocked, { height, felled = () => false 
       // Scale distances by the magnification of the lens relative to walking.
       const zoom = 1.57 / camera.projectionMatrix.elements[5]
       frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
-      direct.fill(eye, frustum, zoom, 8)
+      direct.fill(eye, frustum, zoom, crowns, { trees, bushes })
       if (!pane) return
       const { min, max, shore } = pane, w = max.x - min.x, h = max.y - min.y
       frustum.setFromProjectionMatrix(matrix.premultiply(crop.set(2 / w, 0, 0, -(min.x + max.x) / w, 0, 2 / h, 0, -(min.y + max.y) / h, 0, 0, 1, 0, 0, 0, 0, 1)))
-      mirrored.fill(eye, frustum, zoom, 4.2, { mirror: true, shore })
+      mirrored.fill(eye, frustum, zoom, far, { mirror: true, shore, trees, bushes })
     },
     // Draw all trees around a point, for a picture in every direction.
     surround(point, render) {

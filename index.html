@@ -49,6 +49,8 @@
   #zone { display: block; margin-top: 2px; color: #ffd9a0; font-weight: 600; }
   #map { left: 16px; bottom: 16px; width: 300px; height: 300px; padding: 0; pointer-events: none; }
   #map[hidden], body:not(.campus) .wide { display: none; }
+  #jump { position: fixed; right: 22px; bottom: 74px; width: 68px; height: 68px; border-radius: 50%; border: 1px solid #ffffff66; background: #10202c88; color: #fff; font: 600 14px system-ui; touch-action: none; user-select: none; }
+  #jump[hidden] { display: none; }
   .bare aside, .bare > details, .bare #hint, .bare #map { display: none; }
   @media (max-width: 900px) { #hint { bottom: 38px; } }
   @media (max-width: 620px) { body > details { top: 92px; max-height: calc(100vh - 150px); } #hint { font-size: 11px; } #map { bottom: 66px; width: 200px; height: 200px; } }
@@ -59,6 +61,8 @@
   <summary>메뉴</summary>
   <label for="photo">사진 시점으로 이동</label>
   <div class="pair"><select id="photo"><option value="">보행 시점</option></select><button type="button">시작점</button></div>
+  <label for="level" class="wide">화질</label>
+  <select id="level" class="wide"></select>
   <label for="display">화면 해상도</label>
   <select id="display"><option value="smooth">1080p 기준 (60fps 우선)</option><option value="native">디스플레이 기본 해상도</option></select>
   <label for="quality">내부 렌더링 배율</label>
@@ -78,6 +82,7 @@
   </details>
 </details>
 <div id="hint"></div>
+<button type="button" id="jump" hidden>점프</button>
 <canvas id="map" aria-label="캠퍼스 지도" hidden></canvas>
 <noscript><p>이 장면을 보려면 브라우저에서 JavaScript를 켜 주세요.</p></noscript>
 <p id="loading" role="status"><span>불러오는 중…</span><progress max="1" value="0"></progress><span></span></p>
