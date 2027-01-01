@@ -10,6 +10,7 @@ import { bakeLight, captureSides, lightmap } from '../../lighting.js'
 import { dressFinish } from '../../materials.js'
 import { felled } from '../ground/terrain.js'
 import { glazing, silver, surfaces } from '../kit/finishes.js'
+import small from '../../small.js'
 import { allowance, choose, weight } from './budget.js'
 import { floor, groundHeight, landing, level, openPlaza, passable, stands, yards } from './footing.js'
 import { findZones } from './find.js'
@@ -290,7 +291,8 @@ export async function createCampus({ renderer, scene, camera, scans, trees, ligh
     })
     return texture
   }
-  const picture = async (zone, name) => hang(await ask({ task: 'picture', url: zone.url(zone.info?.maps?.[name] ?? `${name}.png`), half: zone.soft && name !== 'direct' }), lightmap, zone.pictures)
+  // The smaller files of a zone serve as long as they belong to its last bake.
+  const picture = async (zone, name) => hang(await ask({ task: 'picture', ...zone.soft && name !== 'direct' && zone.stamp && small.zones[zone.id] === zone.stamp ? { url: zone.url(`${name}-small.webp`) } : { url: zone.url(zone.info?.maps?.[name] ?? `${name}.png`), half: zone.soft && name !== 'direct' } }), lightmap, zone.pictures)
   const poster = texture => Object.assign(texture, { colorSpace: THREE.SRGBColorSpace, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, anisotropy: 8 })
 
   // One look around from in front of the largest fronts of glass, and from the other side of a

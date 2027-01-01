@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { lightmaps } from './around.js'
+import { alone, lightmaps } from './around.js'
 import { sunDirection, sunlight } from './daylight.js'
 import { lightWater } from './lighting.js'
 import { particles } from './post.js'
@@ -21,7 +21,7 @@ function thinOut(image, fade) {
   c.putImageData(picture, 0, 0)
   return canvas
 }
-export const loadPetals = (fade = 0) => new THREE.TextureLoader().loadAsync(`${lightmaps}/petals.png`).then(map => {
+export const loadPetals = (fade = 0) => new THREE.TextureLoader().loadAsync(`${lightmaps}/petals.${alone ? 'png' : 'webp'}`).then(map => {
   if (fade) map.image = thinOut(map.image, fade)
   map.flipY = false
   map.generateMipmaps = false

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { LightProbeGridWebGL } from 'three/addons/lighting/LightProbeGridWebGL.js'
-import { lightmaps } from './around.js'
+import { alone, lightmaps } from './around.js'
 import { grid, range, sunDirection, sunlight } from './daylight.js'
 import { weld } from './geometry.js'
 import { applyScan, shadeScan } from './materials.js'
@@ -79,10 +79,11 @@ export function lightmap(texture) {
 }
 
 // `trim(mesh)` may take parts of a mesh away once it has got its light.
-export async function setupLighting(renderer, scene, model, scans, trim) {
+// `light`: with smaller files for the campus.
+export async function setupLighting(renderer, scene, model, scans, trim, light = false) {
   const loader = new THREE.TextureLoader()
   const [direct, skylight, indirect, coords, field, { dome, environment }] = await Promise.all([
-    ...['direct', 'skylight', 'indirect'].map(name => loader.loadAsync(`${lightmaps}/${name}.png`)),
+    ...['direct', 'skylight', 'indirect'].map(name => loader.loadAsync(`${lightmaps}/${name}${alone ? '.png' : light && name !== 'direct' ? '-small.webp' : '.webp'}`)),
     binary('uv'), binary('probes'), createSky(renderer),
   ])
   for (const map of [direct, skylight, indirect]) lightmap(map)
@@ -121,6 +122,15 @@ export async function setupLighting(renderer, scene, model, scans, trim) {
   renderer.shadowMap.needsUpdate = true
   scene.add(sun, dome)
   return Object.assign(shared, {
+    // The full files in place of the smaller ones.
+    async refine() {
+      if (!light) return
+      light = false
+      for (const [map, name] of [[skylight, 'skylight'], [indirect, 'indirect']]) {
+        map.image = await new THREE.ImageLoader().loadAsync(`${lightmaps}/${name}.webp`)
+        map.needsUpdate = true
+      }
+    },
     switchBounce(on) {
       bounce.value = Number(on)
       updateProbes(on)

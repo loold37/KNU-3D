@@ -7,12 +7,14 @@
 //   trees    metres from which on far ones get by with a quarter of the cards, and `bushes`
 //   mirror   share of the pixels of the mirror each way, drawn every `every` frames
 //   steps    internal resolutions between which `auto` chooses, `first` to begin with
-//   soft     whether light without hard edges comes at half its resolution
+//   soft     whether light without hard edges comes at half its resolution, and the
+//            scans of the materials as smaller files
+//   near     metres within which all is there before the first picture
 //   memory   share of the memory that lightmaps may take
 export const levels = {
-  light: { name: '가볍게', fps: 60, idle: 30, crowns: 4, mirrored: 2.4, trees: 110, bushes: 45, mirror: 0.6, every: 2, steps: [0.66, 0.58, 0.5], first: 0, soft: true, memory: 0.5 },
-  medium: { name: '보통', fps: 60, idle: 60, crowns: 6, mirrored: 3.2, trees: 220, bushes: 100, mirror: 0.8, every: 2, steps: [0.85, 0.75, 0.66, 0.58, 0.5], first: 1, soft: false, memory: 1 },
-  high: { name: '고화질', fps: Infinity, idle: Infinity, crowns: 8, mirrored: 4.2, trees: Infinity, bushes: Infinity, mirror: 1, every: 1, steps: [1, 0.85, 0.75, 0.66, 0.58, 0.5], first: 3, soft: false, memory: 1 },
+  light: { name: '가볍게', fps: 60, idle: 30, crowns: 4, mirrored: 2.4, trees: 110, bushes: 45, mirror: 0.6, every: 2, steps: [0.66, 0.58, 0.5], first: 0, soft: true, near: 12, memory: 0.5 },
+  medium: { name: '보통', fps: 60, idle: 60, crowns: 6, mirrored: 3.2, trees: 220, bushes: 100, mirror: 0.8, every: 2, steps: [0.85, 0.75, 0.66, 0.58, 0.5], first: 1, soft: true, near: 12, memory: 0.5 },
+  high: { name: '고화질', fps: Infinity, idle: Infinity, crowns: 8, mirrored: 4.2, trees: Infinity, bushes: Infinity, mirror: 1, every: 1, steps: [1, 0.85, 0.75, 0.66, 0.58, 0.5], first: 3, soft: false, near: 60, memory: 1 },
 }
 
 // What to begin with: what the address says, what was chosen the last time, or what

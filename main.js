@@ -54,11 +54,11 @@ const view = new THREE.PerspectiveCamera()
 scene.userData.viewer = view
 const model = createModel(undefined, outdoors?.felled), time = { value: 0 }
 scene.add(model)
-const parts = [loadMaterials(Boolean(index)), createTrees(time, blocked, { height: outdoors?.level, felled: outdoors?.felled }), loadPetals(index ? 12 : 0)]
+const parts = [loadMaterials(Boolean(index), level.soft), createTrees(time, blocked, { height: outdoors?.level, felled: outdoors?.felled }), loadPetals(index ? 12 : 0)]
 loading.count(parts, 0, 0.2)
-const [scans, trees, petals] = await Promise.all(parts)
+const [{ scans, refine }, trees, petals] = await Promise.all(parts)
 scans.petals = petals
-const light = await setupLighting(renderer, scene, model, scans, index && trim)
+const light = await setupLighting(renderer, scene, model, scans, index && trim, level.soft)
 loading.reach(0.3)
 scene.add(trees.group)
 const { surface, bed, aim, field } = createWater(time, sunDirection, scans)
@@ -312,6 +312,7 @@ grade.onchange = () => {
   slow = calm = 0
   patience = 240
   mirrored.shown = false
+  if (!level.soft) Promise.all([refine(true), light.refine()]).catch(error => console.warn(error))
   campus?.ease(level.soft, level.memory)
   resize()
   setQuality()
@@ -320,10 +321,11 @@ setQuality()
 if (campus) {
   view.position.copy(camera.position)
   const watch = setInterval(() => { const near = campus.zones.filter(zone => zone.wanted); loading.reach(0.78 + 0.2 * near.filter(zone => zone.state === 'ready').length / (near.length || 1)) }, 200)
-  await campus.arrive(view)
+  await campus.arrive(view, level.near)
   clearInterval(watch)
 }
 loading.finish()
+if (level.soft) refine(false).catch(error => console.warn(error))
 
 const stance = new THREE.Quaternion()
 let stirred = 0, resting = false

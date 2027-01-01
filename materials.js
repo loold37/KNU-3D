@@ -3,6 +3,7 @@ import { at } from './address.js'
 import { picture, surfaces as finishes } from './campus/kit/finishes.js'
 import { waterLevel } from './layout.js'
 import { litter, petalColor } from './petals.js'
+import small from './small.js'
 
 // Tile width in metres and normal strength. Grey and red use the same scan.
 const surfaces = {
@@ -11,12 +12,17 @@ const surfaces = {
 }
 
 // The plaza gets by with the scans above, the campus uses all of its finishes.
-export async function loadMaterials(campus) {
-  const loader = new THREE.TextureLoader()
+// `light`: with the smallest files to begin with. refine() then gets better ones, up to
+// the smaller or the `full` files.
+export async function loadMaterials(campus, light = false) {
+  const loader = new THREE.TextureLoader(), pictures = []
   const scans = {}
   await Promise.all([...new Set([...Object.keys(surfaces), ...campus ? Object.keys(finishes).map(picture) : []])].map(async name => {
     const [map, normalMap, roughnessMap] = await Promise.all(['color', 'normal', 'surface'].map(async channel => {
-      const texture = await loader.loadAsync(at(`materials/${name}-${channel}.webp`))
+      const full = `materials/${name}-${channel}.webp`, made = kind => [full.replace('.webp', `-${kind}.webp`)].find(file => file in small.files)
+      const fine = made('small') ?? full, first = light ? made('first') ?? fine : full
+      const texture = await loader.loadAsync(at(first))
+      pictures.push({ texture, now: first, fine, full })
       texture.wrapS = texture.wrapT = THREE.RepeatWrapping
       texture.anisotropy = 8
       return texture
@@ -27,7 +33,22 @@ export async function loadMaterials(campus) {
     })
     if (map) scans[name] = { map, normalMap, roughnessMap }
   }))
-  return scans
+  // One after the other, so that walking goes on smoothly.
+  async function refine(best) {
+    for (const picture of pictures) {
+      const { texture, now, fine, full } = picture, goal = best ? full : fine
+      if (now === goal || now === full) continue
+      const image = await new THREE.ImageLoader().loadAsync(at(goal))
+      // Someone may have asked for the best ones meanwhile.
+      if (picture.now === full) continue
+      // The memory for it was measured for the other size.
+      texture.dispose()
+      texture.image = image
+      texture.needsUpdate = true
+      picture.now = goal
+    }
+  }
+  return { scans, refine }
 }
 
 // The material of one finish in a compiled zone, whose triangles come with
